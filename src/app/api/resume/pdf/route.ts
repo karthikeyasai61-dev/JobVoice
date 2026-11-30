@@ -4,6 +4,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import React from "react";
 import { ResumePdfDocument } from "@/components/ResumePdfDocument";
 import { authOptions } from "@/lib/auth";
+import { getSeekerFromFirestore } from "@/lib/firestore-service";
 import { prisma } from "@/lib/prisma";
 import type { ResumeData } from "@/lib/score";
 
@@ -14,16 +15,19 @@ export async function GET() {
     return NextResponse.json({ error: "Please log in." }, { status: 401 });
   }
 
-  const seeker = await prisma.seekerProfile.findUnique({ where: { userId } });
-  if (!seeker) {
-    return NextResponse.json({ error: "Profile not found." }, { status: 404 });
-  }
-
   let resume: ResumeData | null = null;
-  try {
-    resume = JSON.parse(seeker.resumeJson) as ResumeData;
-  } catch {
-    resume = null;
+  const fsSeeker = await getSeekerFromFirestore(userId);
+  if (fsSeeker?.resume) {
+    resume = fsSeeker.resume as ResumeData;
+  } else {
+    try {
+      const seeker = await prisma.seekerProfile.findUnique({ where: { userId } });
+      if (seeker) {
+        resume = JSON.parse(seeker.resumeJson) as ResumeData;
+      }
+    } catch {
+      resume = null;
+    }
   }
 
   if (!resume || !resume.fullName) {

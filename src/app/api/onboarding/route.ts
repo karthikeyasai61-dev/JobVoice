@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authOptions } from "@/lib/auth";
+import { saveSeekerToFirestore } from "@/lib/firestore-service";
 import { prisma } from "@/lib/prisma";
 
 const OnboardingSchema = z.object({
@@ -29,24 +30,37 @@ export async function POST(req: Request) {
     );
   }
 
-  await prisma.seekerProfile.upsert({
-    where: { userId },
-    update: {
-      language: parsed.data.language,
-      targetRole: parsed.data.targetRole,
-      experienceLevel: parsed.data.experienceLevel,
-      consentGiven: true,
-      currentStage: 2,
-    },
-    create: {
-      userId,
-      language: parsed.data.language,
-      targetRole: parsed.data.targetRole,
-      experienceLevel: parsed.data.experienceLevel,
-      consentGiven: true,
-      currentStage: 2,
-    },
+  await saveSeekerToFirestore(userId, {
+    userId,
+    language: parsed.data.language,
+    targetRole: parsed.data.targetRole,
+    experienceLevel: parsed.data.experienceLevel,
+    consentGiven: true,
+    currentStage: 2,
   });
+
+  try {
+    await prisma.seekerProfile.upsert({
+      where: { userId },
+      update: {
+        language: parsed.data.language,
+        targetRole: parsed.data.targetRole,
+        experienceLevel: parsed.data.experienceLevel,
+        consentGiven: true,
+        currentStage: 2,
+      },
+      create: {
+        userId,
+        language: parsed.data.language,
+        targetRole: parsed.data.targetRole,
+        experienceLevel: parsed.data.experienceLevel,
+        consentGiven: true,
+        currentStage: 2,
+      },
+    });
+  } catch {
+    // Ignore SQLite errors on serverless
+  }
 
   return NextResponse.json({ ok: true });
 }

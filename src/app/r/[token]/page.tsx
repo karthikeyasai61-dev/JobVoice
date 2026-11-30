@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { getSeekerByPublicTokenFromFirestore } from "@/lib/firestore-service";
 import { prisma } from "@/lib/prisma";
 import type { ResumeData } from "@/lib/score";
 
@@ -9,20 +10,27 @@ export default async function PublicResumePage({
 }) {
   const { token } = await params;
 
-  const seeker = await prisma.seekerProfile.findUnique({
-    where: { publicToken: token },
-    include: { group: { include: { organisation: true } } },
-  });
-
-  if (!seeker || !seeker.publicEnabled) {
-    notFound();
-  }
-
   let resume: ResumeData | null = null;
-  try {
-    resume = JSON.parse(seeker.resumeJson) as ResumeData;
-  } catch {
-    resume = null;
+  let orgName: string | null = null;
+
+  const fsSeeker = await getSeekerByPublicTokenFromFirestore(token);
+  if (fsSeeker?.resume) {
+    resume = fsSeeker.resume as ResumeData;
+    orgName = fsSeeker.orgName ?? null;
+  } else {
+    try {
+      const seeker = await prisma.seekerProfile.findUnique({
+        where: { publicToken: token },
+        include: { group: { include: { organisation: true } } },
+      });
+      if (!seeker || !seeker.publicEnabled) {
+        notFound();
+      }
+      orgName = seeker.group?.organisation.name ?? null;
+      resume = JSON.parse(seeker.resumeJson) as ResumeData;
+    } catch {
+      resume = null;
+    }
   }
 
   if (!resume || !resume.fullName) {
@@ -33,9 +41,9 @@ export default async function PublicResumePage({
     <main className="min-h-screen bg-[#FAF9F6] py-10 px-4">
       <article className="max-w-2xl mx-auto bg-white border border-[#E2E0D8] rounded-2xl p-6 sm:p-8 space-y-5">
         <header className="border-b border-[#E2E0D8] pb-4">
-          {seeker.group && (
+          {orgName && (
             <p className="text-[12px] font-semibold uppercase tracking-wider text-[#B45309] mb-1">
-              {seeker.group.organisation.name}
+              {orgName}
             </p>
           )}
           <h1 className="font-heading text-[28px] font-bold text-[#111827]">{resume.fullName}</h1>

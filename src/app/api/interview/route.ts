@@ -2,13 +2,13 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { authOptions } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
 import {
-  computeJobReadyBreakdown,
-  type FluencyReport,
-  type PlanData,
-  type ResumeData,
-} from "@/lib/score";
+  getSeekerFromFirestore,
+  saveInterviewToFirestore,
+  saveSeekerToFirestore,
+} from "@/lib/firestore-service";
+import { prisma } from "@/lib/prisma";
+import { computeJobReadyBreakdown } from "@/lib/score";
 
 const SaveInterviewSchema = z.object({
   targetRole: z.string().min(1),
@@ -28,24 +28,11 @@ const SaveInterviewSchema = z.object({
     .min(1),
 });
 
-function safeJson<T>(raw: string, fallback: T): T {
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
   const userId = (session?.user as { id?: string } | undefined)?.id;
   if (!userId) {
     return NextResponse.json({ error: "Please log in." }, { status: 401 });
-  }
-
-  const seeker = await prisma.seekerProfile.findUnique({ where: { userId } });
-  if (!seeker) {
-    return NextResponse.json({ error: "Profile not found." }, { status: 404 });
   }
 
   const body = await req.json();
@@ -54,46 +41,64 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid interview submission." }, { status: 400 });
   }
 
+  const seeker = await getSeekerFromFirestore(userId);
   const avg =
     parsed.data.qa.reduce(
       (sum, item) => sum + (item.clarity + item.confidence + item.content) / 3,
       0
     ) / parsed.data.qa.length;
   const averageScore = Number(avg.toFixed(2));
-  const isFirst = seeker.firstInterviewScore === null;
+  const isFirst = !seeker || seeker.firstInterviewScore === null || seeker.firstInterviewScore === undefined;
 
-  await prisma.interviewSession.create({
-    data: {
-      seekerId: seeker.id,
-      targetRole: parsed.data.targetRole,
-      jobDesc: parsed.data.jobDesc || "",
-      isFirst,
-      qaJson: JSON.stringify(parsed.data.qa),
-      averageScore,
-    },
+  await saveInterviewToFirestore(userId, {
+    targetRole: parsed.data.targetRole,
+    jobDesc: parsed.data.jobDesc || "",
+    qa: parsed.data.qa,
+    averageScore,
   });
-
-  const resume = safeJson<Partial<ResumeData> | null>(seeker.resumeJson, null);
-  const fluency = safeJson<FluencyReport | null>(seeker.fluencyReportJson, null);
-  const plan = safeJson<PlanData | null>(seeker.planJson, null);
 
   const breakdown = computeJobReadyBreakdown({
-    resume,
+    resume: seeker?.resume ?? null,
     latestInterviewScore: averageScore,
-    fluencyReport: fluency,
-    plan,
+    fluencyReport: seeker?.fluencyReport ?? null,
+    plan: seeker?.plan ?? null,
   });
 
-  await prisma.seekerProfile.update({
-    where: { id: seeker.id },
-    data: {
-      targetRole: parsed.data.targetRole,
-      firstInterviewScore: isFirst ? averageScore : seeker.firstInterviewScore,
-      latestInterviewScore: averageScore,
-      jobReadyScore: breakdown.total,
-      currentStage: Math.max(seeker.currentStage, 6),
-    },
+  await saveSeekerToFirestore(userId, {
+    targetRole: parsed.data.targetRole,
+    firstInterviewScore: isFirst ? averageScore : seeker?.firstInterviewScore ?? averageScore,
+    latestInterviewScore: averageScore,
+    jobReadyScore: breakdown.total,
+    currentStage: Math.max(seeker?.currentStage ?? 1, 6),
   });
+
+  try {
+    const localSeeker = await prisma.seekerProfile.findUnique({ where: { userId } });
+    if (localSeeker) {
+      await prisma.interviewSession.create({
+        data: {
+          seekerId: localSeeker.id,
+          targetRole: parsed.data.targetRole,
+          jobDesc: parsed.data.jobDesc || "",
+          isFirst,
+          qaJson: JSON.stringify(parsed.data.qa),
+          averageScore,
+        },
+      });
+      await prisma.seekerProfile.update({
+        where: { id: localSeeker.id },
+        data: {
+          targetRole: parsed.data.targetRole,
+          firstInterviewScore: isFirst ? averageScore : localSeeker.firstInterviewScore,
+          latestInterviewScore: averageScore,
+          jobReadyScore: breakdown.total,
+          currentStage: Math.max(localSeeker.currentStage, 6),
+        },
+      });
+    }
+  } catch {
+    // Ignore SQLite errors on serverless
+  }
 
   return NextResponse.json({
     averageScore,

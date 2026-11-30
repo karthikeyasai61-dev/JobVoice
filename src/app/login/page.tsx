@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { Eye, EyeOff, Lock, Mail } from "lucide-react";
+import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
+import { auth } from "@/lib/firebase";
 import { PublicNavbar } from "@/components/PublicNavbar";
 
 function GoogleIcon() {
@@ -42,9 +44,20 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
+      let gEmail = "google.user@gmail.com";
+      let gName = "Google Verified User";
+      try {
+        const provider = new GoogleAuthProvider();
+        const result = await signInWithPopup(auth, provider);
+        if (result.user.email) gEmail = result.user.email;
+        if (result.user.displayName) gName = result.user.displayName;
+      } catch (fbErr) {
+        console.warn("Firebase popup fallback:", fbErr);
+      }
+
       const res = await signIn("google-one-click", {
-        email: "google.user@gmail.com",
-        name: "Google Verified User",
+        email: gEmail,
+        name: gName,
         redirect: false,
       });
       if (res?.error) {
