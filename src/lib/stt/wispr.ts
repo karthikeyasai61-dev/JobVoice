@@ -78,7 +78,7 @@ export class WisprFlowProvider implements SttProvider {
       return {
         text: data.text?.trim() ?? MOCK_TRANSCRIPTS[lang] ?? MOCK_TRANSCRIPTS.en!,
         detectedLanguage: data.detected_language ?? lang ?? "en",
-        provider: "wispr-rest",
+        provider: "wispr",
       };
     } catch {
       return {
@@ -87,11 +87,6 @@ export class WisprFlowProvider implements SttProvider {
         provider: "mock",
       };
     }
-    return {
-      text: (data.text ?? "").trim(),
-      detectedLanguage: data.detected_language,
-      provider: "wispr",
-    };
   }
 
   async transcribeChunksViaWebSocket(

@@ -8,7 +8,7 @@ import {
   serverTimestamp,
 } from "firebase/firestore";
 import { db } from "./firebase";
-import type { ResumeData } from "@/lib/llm/schemas";
+import type { ResumeData } from "@/lib/score";
 
 export interface FirestoreUserProfile {
   uid: string;
