@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import {
   collection,
   deleteDoc,
@@ -12,6 +13,13 @@ import {
   where,
 } from "firebase/firestore";
 import { db } from "./firebase";
+import {
+  adminDeleteDoc,
+  adminGetDoc,
+  adminQueryDocs,
+  adminSetDoc,
+  hasAdminCreds,
+} from "./firebase-admin-rest";
 import type { FluencyReport, PlanData, ResumeData } from "@/lib/score";
 
 export interface FirestoreUserDoc {
@@ -62,6 +70,10 @@ export interface FirestoreInterviewDoc {
  * Get user by ID from Firestore
  */
 export async function getUserFromFirestore(userId: string): Promise<FirestoreUserDoc | null> {
+  if (hasAdminCreds()) {
+    const docData = await adminGetDoc("users", userId);
+    if (docData) return docData as unknown as FirestoreUserDoc;
+  }
   try {
     const snap = await getDoc(doc(db, "users", userId));
     if (!snap.exists()) return null;
@@ -76,8 +88,12 @@ export async function getUserFromFirestore(userId: string): Promise<FirestoreUse
  * Find user by email in Firestore
  */
 export async function getUserByEmailFromFirestore(email: string): Promise<FirestoreUserDoc | null> {
+  const normalized = email.trim().toLowerCase();
+  if (hasAdminCreds()) {
+    const docs = await adminQueryDocs("users", [{ field: "email", value: normalized }], undefined, 1);
+    if (docs.length > 0) return docs[0] as unknown as FirestoreUserDoc;
+  }
   try {
-    const normalized = email.trim().toLowerCase();
     const q = query(collection(db, "users"), where("email", "==", normalized), limit(1));
     const snaps = await getDocs(q);
     if (snaps.empty) return null;
@@ -93,12 +109,22 @@ export async function getUserByEmailFromFirestore(email: string): Promise<Firest
  * Create or update user in Firestore
  */
 export async function saveUserToFirestore(user: FirestoreUserDoc) {
+  const payload = {
+    ...user,
+    email: user.email.trim().toLowerCase(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (hasAdminCreds()) {
+    const ok = await adminSetDoc("users", user.id, payload);
+    if (ok) return { success: true };
+  }
+
   try {
     await setDoc(
       doc(db, "users", user.id),
       {
-        ...user,
-        email: user.email.trim().toLowerCase(),
+        ...payload,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -114,6 +140,12 @@ export async function saveUserToFirestore(user: FirestoreUserDoc) {
  * Delete user and seeker profile from Firestore
  */
 export async function deleteUserFromFirestore(userId: string) {
+  if (hasAdminCreds()) {
+    await adminDeleteDoc("seekers", userId);
+    await adminDeleteDoc("users", userId);
+    return { success: true };
+  }
+
   try {
     await deleteDoc(doc(db, "seekers", userId));
     await deleteDoc(doc(db, "users", userId));
@@ -128,6 +160,11 @@ export async function deleteUserFromFirestore(userId: string) {
  * Read seeker profile from Firestore
  */
 export async function getSeekerFromFirestore(userId: string): Promise<FirestoreSeekerDoc | null> {
+  if (hasAdminCreds()) {
+    const docData = await adminGetDoc("seekers", userId);
+    if (docData) return docData as unknown as FirestoreSeekerDoc;
+  }
+
   try {
     const snap = await getDoc(doc(db, "seekers", userId));
     if (!snap.exists()) return null;
@@ -145,12 +182,22 @@ export async function saveSeekerToFirestore(
   userId: string,
   data: Partial<FirestoreSeekerDoc>
 ) {
+  const payload = {
+    userId,
+    ...data,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (hasAdminCreds()) {
+    const ok = await adminSetDoc("seekers", userId, payload);
+    if (ok) return { success: true };
+  }
+
   try {
     await setDoc(
       doc(db, "seekers", userId),
       {
-        userId,
-        ...data,
+        ...payload,
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -166,6 +213,19 @@ export async function saveSeekerToFirestore(
  * Find seeker by public resume token in Firestore
  */
 export async function getSeekerByPublicTokenFromFirestore(token: string): Promise<FirestoreSeekerDoc | null> {
+  if (hasAdminCreds()) {
+    const docs = await adminQueryDocs(
+      "seekers",
+      [
+        { field: "publicToken", value: token },
+        { field: "publicEnabled", value: true },
+      ],
+      undefined,
+      1
+    );
+    if (docs.length > 0) return docs[0] as unknown as FirestoreSeekerDoc;
+  }
+
   try {
     const q = query(
       collection(db, "seekers"),
@@ -194,17 +254,28 @@ export async function saveInterviewToFirestore(
     averageScore: number;
   }
 ) {
+  const id = `iv-${crypto.randomBytes(6).toString("hex")}`;
+  const completedAt = new Date().toISOString();
+  const payload = {
+    id,
+    userId,
+    ...interviewData,
+    completedAt,
+    createdAt: completedAt,
+  };
+
+  if (hasAdminCreds()) {
+    const ok = await adminSetDoc(`users/${userId}/interviews`, id, payload);
+    if (ok) return { success: true, id, completedAt };
+  }
+
   try {
-    const interviewRef = doc(collection(db, "users", userId, "interviews"));
-    const completedAt = new Date().toISOString();
+    const interviewRef = doc(db, "users", userId, "interviews", id);
     await setDoc(interviewRef, {
-      id: interviewRef.id,
-      userId,
-      ...interviewData,
-      completedAt,
+      ...payload,
       createdAt: serverTimestamp(),
     });
-    return { success: true, id: interviewRef.id, completedAt };
+    return { success: true, id, completedAt };
   } catch (err) {
     console.warn("Firestore saveInterview error:", err);
     return { success: false, error: String(err) };
@@ -215,6 +286,11 @@ export async function saveInterviewToFirestore(
  * Get recent interviews for a user from Firestore
  */
 export async function getInterviewsFromFirestore(userId: string): Promise<FirestoreInterviewDoc[]> {
+  if (hasAdminCreds()) {
+    const docs = await adminQueryDocs(`users/${userId}/interviews`, [], "completedAt", 5);
+    if (docs.length > 0) return docs as unknown as FirestoreInterviewDoc[];
+  }
+
   try {
     const q = query(
       collection(db, "users", userId, "interviews"),
